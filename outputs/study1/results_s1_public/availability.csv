@@ -1,0 +1,21 @@
+step_type,regime,signal,n,computed,not_applicable,degenerate,reasons
+act,public,E,4,0,4,0,no_extractable_claims
+act,public,V,4,0,4,0,no_extractable_claims
+act,public,S,4,4,0,0,alternatives_supplied
+act,public,L,4,4,0,0,always_defined
+act,public,C,4,0,4,0,no_extractable_claims
+observe,public,E,4,0,3,1,no_extractable_claims; public_retrieval_empty
+observe,public,V,4,0,3,1,no_extractable_claims; public_retrieval_empty
+observe,public,S,4,0,4,0,no_alternatives_supplied
+observe,public,L,4,4,0,0,always_defined
+observe,public,C,4,0,3,1,no_extractable_claims; public_retrieval_empty
+reason,public,E,6,4,0,2,public_retrieval; public_retrieval_empty
+reason,public,V,6,4,0,2,public_retrieval; public_retrieval_empty
+reason,public,S,6,6,0,0,alternatives_supplied
+reason,public,L,6,6,0,0,always_defined
+reason,public,C,6,4,0,2,public_retrieval; public_retrieval_empty
+synthesize,public,E,3,3,0,0,public_retrieval
+synthesize,public,V,3,3,0,0,public_retrieval
+synthesize,public,S,3,3,0,0,alternatives_supplied
+synthesize,public,L,3,3,0,0,always_defined
+synthesize,public,C,3,3,0,0,public_retrieval
