@@ -1,0 +1,10 @@
+pandas>=2.0
+openpyxl
+numpy
+scipy
+scikit-learn
+requests
+openai>=1.30
+fastapi
+pydantic>=2
+nltk
