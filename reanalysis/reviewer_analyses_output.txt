@@ -1,0 +1,66 @@
+## A. Sample reconciliation
+n 1001 | delinquent 139 | delinquent exposure 12.054 M
+Expert_Final_Route     Approve  Reject  Review   All
+Framework_Final_Route                               
+Approve                    316       0       1   317
+Reject                     239      41     166   446
+Review                     226       0      12   238
+All                        781      41     179  1001
+Final_Expert_Pass     0    1   All
+Expert_Final_Route                
+Approve               0  781   781
+Reject               41    0    41
+Review              136   43   179
+All                 177  824  1001
+
+## B. Delinquency by framework route among the 781 expert-approved loans (R1 Q6)
+Approve 15/316 = 0.047 [0.029, 0.077] | exposure 0.559 M
+Review 19/226 = 0.084 [0.054, 0.128] | exposure 1.203 M
+Reject 13/239 = 0.054 [0.032, 0.091] | exposure 1.074 M
+
+## C. Same-approval-rate comparison (R1 Q5)
+N=317: composite top-N delinquent 16 exposure 0.609M | final-stage-score top-N delinquent 15 exposure 0.602M
+N=729: composite top-N delinquent 71 exposure 4.432M | final-stage-score top-N delinquent 73 exposure 4.634M
+delinquency-rate difference (final-only minus composite) at 72.8% approval, bootstrap 95% CI: [-0.0041  0.0014  0.0041]
+
+## D. Hidden earlier-stage failures and the credit-risk circularity check (R1 Q4)
+any earlier stage : hidden 51/337 = 0.151 [0.117, 0.194] | clean 22/392 = 0.056 [0.037, 0.084]
+earlier stage excluding credit risk : hidden 9/69 = 0.130 [0.070, 0.230] | clean 64/660 = 0.097 [0.077, 0.122]
+credit-risk framework score == 1 - OOF risk: max abs diff 1.1102230246251565e-16
+AUC for delinquency (higher score = safer, so AUC of -score):
+  Data_Eligibility framework 0.613 | expert 0.924
+  Affordability framework 0.506 | expert 0.744
+  Credit_Risk framework 0.711 | expert 0.889
+  Loan_Structure framework 0.591 | expert 0.876
+  Final framework 0.665 | expert 0.877
+  composite Q 0.667 | OOF risk 0.711
+composite Q equals 0.10/0.25/0.30/0.15/0.20 weighted stage mean: max abs diff 9e-07
+  composite without credit-risk stage AUC 0.596
+
+## E. Expert-label provenance diagnostic
+  Data_Eligibility: corr(expert minus framework, observed delinquency) = -0.610; distinct expert scores = 566
+  Affordability: corr(expert minus framework, observed delinquency) = -0.503; distinct expert scores = 910
+  Credit_Risk: corr(expert minus framework, observed delinquency) = -0.463; distinct expert scores = 986
+  Loan_Structure: corr(expert minus framework, observed delinquency) = -0.590; distinct expert scores = 918
+  Final: corr(expert minus framework, observed delinquency) = -0.550; distinct expert scores = 989
+  expert Approve 47/781 = 0.060 [0.046, 0.079]
+  expert Review 65/179 = 0.363 [0.296, 0.436]
+  expert Reject 27/41 = 0.659 [0.505, 0.784]
+
+## F. Agreement with prevalence-adjusted kappa (R3)
+  Data_Eligibility: Po=0.966 kappa=0.283 PABAK=0.932 expert pass prevalence=0.993 framework pass prevalence=0.959
+  Affordability: Po=0.921 kappa=0.768 PABAK=0.842 expert pass prevalence=0.798 framework pass prevalence=0.767
+  Credit_Risk: Po=0.815 kappa=0.630 PABAK=0.630 expert pass prevalence=0.534 framework pass prevalence=0.511
+  Loan_Structure: Po=0.893 kappa=0.454 PABAK=0.786 expert pass prevalence=0.937 framework pass prevalence=0.848
+  Final: Po=0.845 kappa=0.561 PABAK=0.690 expert pass prevalence=0.823 framework pass prevalence=0.728
+
+## G. Threshold analysis: in-sample and out-of-fold (R2)
+  rho=0.02: in-sample theta*=0.788 Pi*=0.308M Pi(0.79)=0.292M approval=0.327 approved delinq exp=0.625M
+  rho=0.05: in-sample theta*=0.607 Pi*=1.675M Pi(0.79)=1.142M approval=0.800 approved delinq exp=5.776M
+  rho=0.08: in-sample theta*=0.290 Pi*=4.546M Pi(0.79)=1.992M approval=0.997 approved delinq exp=11.075M
+  rho=0.12: in-sample theta*=0.290 Pi*=9.312M Pi(0.79)=3.125M approval=0.997 approved delinq exp=11.075M
+  rho=0.02: OOF gain over 0.79 across 20 repeated 5-fold splits mean=-0.117M sd=0.065M | fold cutoffs mean=0.784 sd=0.010 | bootstrap 95% CI of OOF gain (one split) [-0.137, 0.017]M
+  rho=0.05: OOF gain over 0.79 across 20 repeated 5-fold splits mean=-0.001M sd=0.229M | fold cutoffs mean=0.655 sd=0.065 | bootstrap 95% CI of OOF gain (one split) [-0.717, 0.937]M
+  rho=0.08: OOF gain over 0.79 across 20 repeated 5-fold splits mean=1.840M sd=0.220M | fold cutoffs mean=0.386 sd=0.100 | bootstrap 95% CI of OOF gain (one split) [0.404, 3.268]M
+  delinquent loans approved at 0.79: 16
+  at 0.29: approval 0.997 approved delinquent exposure 11.075 M; delinquent loans with Q<0.29: 2
