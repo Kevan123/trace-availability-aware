@@ -1,0 +1,289 @@
+--- main_original_ollama.py	2026-12-17 16:41:50.727901892 -0400
++++ main.py	2026-12-17 16:42:25.759896545 -0400
+@@ -19,6 +19,7 @@
+ from pydantic import BaseModel, Field
+ from typing import Optional
+ import nltk
++import contextvars
+ 
+ warnings.filterwarnings("ignore")
+ 
+@@ -88,6 +89,19 @@
+     return inrange[-1] / hi
+ 
+ 
++# ── Scorer version and diagnostics (added Dec 2026 for the Study 2 rebuild) ───
++SCORER_VERSION = "2026.12-regime"
++# REASONING_SAFE=1 gives keyword extraction and article selection enough token
++# budget for reasoning models (gpt-oss). Default 0 reproduces the Sep 2026 scorer
++# exactly, which is what Study 1 used.
++REASONING_SAFE = os.environ.get("REASONING_SAFE", "0") == "1"
++_DIAG = contextvars.ContextVar("trace_diag", default=None)
++
++def _diag(key):
++    d = _DIAG.get()
++    if d is not None:
++        d[key] = d.get(key, 0) + 1
++
+ # ── Constants ─────────────────────────────────────────────────────────────────
+ THRESHOLD_PUBLISH = 70
+ THRESHOLD_REVIEW  = 45
+@@ -259,8 +273,11 @@
+             "0=logically impossible. ONE integer only."
+         )
+         s = _elicit_int01(f"Question: {prompt}\n\nAnswer: {output[:600]}", sys_msg, 10)
++        if s is None:
++            _diag("L_semantic_fallback")
+         sem = s if s is not None else rule_score
+     except Exception:
++        _diag("L_semantic_fallback")
+         return rule_score
+     return round(0.5 * rule_score + 0.5 * sem, 4)
+ 
+@@ -312,8 +329,11 @@
+     )
+     try:
+         s = _elicit_int01(f"Question: {prompt}\n\nAnswer: {output}", sys_msg, 100)
++        if s is None:
++            _diag("confidence_fallback")
+         return s if s is not None else 0.5
+     except Exception:
++        _diag("confidence_fallback")
+         return 0.5   # degrade rather than fail the whole step
+ 
+ def compute_S(base, alts):
+@@ -337,8 +357,11 @@
+             "10=all outputs agree on every core fact. ONE integer only."
+         )
+         s = _elicit_int01(f"Base: {base[:300]}\n\nAlternatives:\n{block}", sys_msg, 10)
++        if s is None:
++            _diag("S_semantic_fallback")
+         sem_S = s if s is not None else lex_S
+     except Exception:
++        _diag("S_semantic_fallback")
+         sem_S = lex_S
+     return round(0.40 * lex_S + 0.60 * sem_S, 4)
+ 
+@@ -359,10 +382,15 @@
+         "Example: 'How does photosynthesis work?' -> 'photosynthesis'"
+     )
+     try:
+-        kw = call_llm(prompt, system=sys_msg, max_tokens=20)
++        kw = call_llm(prompt, system=sys_msg, max_tokens=512 if REASONING_SAFE else 20)
++        if REASONING_SAFE:
++            kw = kw.strip().splitlines()[-1] if kw.strip() else ""
+         kw = re.sub(r"[^\w\s]", "", kw).strip().lower()
++        if not kw:
++            _diag("keywords_fallback")
+         return kw if kw else _kw_fallback(prompt)
+     except Exception:
++        _diag("keywords_fallback")
+         return _kw_fallback(prompt)
+ 
+ def _kw_fallback(prompt):
+@@ -401,12 +429,20 @@
+         "Single integer only."
+     )
+     try:
++        if REASONING_SAFE:
++            s01 = _elicit_int01(f"Question: {prompt}\n\nArticles:\n{numbered}", sys_msg, len(cands))
++            if s01 is None or s01 == 0:
++                _diag("wiki_select_fallback"); return cands[0]
++            return cands[int(round(s01 * len(cands))) - 1]
+         raw  = call_llm(f"Question: {prompt}\n\nArticles:\n{numbered}",
+                          system=sys_msg, max_tokens=5)
+         nums = re.findall(r"\d+", raw)
++        if not nums:
++            _diag("wiki_select_fallback")
+         idx  = max(0, min(int(nums[0])-1, len(cands)-1)) if nums else 0
+         return cands[idx]
+     except Exception:
++        _diag("wiki_select_fallback")
+         return cands[0]
+ 
+ def _wiki_fetch(title):
+@@ -549,8 +585,11 @@
+                "ONE integer only.")
+     try:
+         s = _elicit_int01(f"Evidence: {evidence}\nClaim: {claim}", sys_msg, 10)
++        if s is None:
++            _diag("entailment_fallback")
+         return s if s is not None else 0.5
+     except Exception:
++        _diag("entailment_fallback")
+         return 0.5
+ 
+ def score_claim(claim, sentences):
+@@ -604,7 +643,8 @@
+ 
+ def score_components(text: str, query_anchor: str = "", step_type: str = None,
+                      alts: list = None, weights: list = None,
+-                     risk: float = 0.2) -> dict:
++                     risk: float = 0.2, regime: str = None,
++                     evidence: list = None) -> dict:
+     """
+     Score PRE-EXISTING text (a final output OR a single recorded agent step)
+     WITHOUT generating it. This is the generation-free path used by /score_text.
+@@ -617,7 +657,33 @@
+       "not_applicable"  undefined for this text (no verifiable claims to ground;
+                         or no alternatives supplied for S)
+     """
++    diag = {}
++    token = _DIAG.set(diag)
++    try:
++        res = _score_components_inner(text, query_anchor, step_type, alts, weights,
++                                      risk, regime, evidence)
++    finally:
++        _DIAG.reset(token)
++    res["diagnostics"] = diag
++    res["scorer_version"] = SCORER_VERSION
++    res["reasoning_safe"] = REASONING_SAFE
++    res["regime"] = regime
++    return res
++
++
++def _score_components_inner(text, query_anchor, step_type, alts, weights, risk,
++                            regime, evidence):
++    """
++    regime:
++      None or "public"      unchanged Sep 2026 behaviour: retrieve Wikipedia and
++                            DuckDuckGo evidence for query_anchor
++      "private"             claims concern records the scorer cannot access; no
++                            retrieval; E, V, C are not_applicable (reason recorded)
++      "private_controlled"  evidence sentences are supplied by the caller (for
++                            example the applicant record) and used as the only source
++    """
+     avail = {}
++    avail_reason = {}
+     claims = extract_claims(text)
+     claim_scores = []
+     wiki = {"sentences": [], "title": None, "url": None, "confidence": 0.0}
+@@ -627,6 +693,22 @@
+     if not claims:
+         E_val = None
+         avail["E"] = "not_applicable"
++        avail_reason["E"] = "no_extractable_claims"
++    elif regime == "private" and not evidence:
++        E_val = None
++        avail["E"] = "not_applicable"
++        avail_reason["E"] = "private_regime_no_access"
++    elif evidence:
++        sents = []
++        for e in evidence:
++            sents += [x.strip() for x in sent_tokenize(str(e)) if x.strip()]
++        for claim in claims:
++            rs = score_claim(claim, sents)
++            claim_scores.append({"claim": claim, "record": rs, "wiki": None, "ddg": None,
++                                 "voted": rs, "contested": False})
++        E_val = float(np.mean([c["voted"] for c in claim_scores]))
++        avail["E"] = "computed" if sents else "degenerate"
++        avail_reason["E"] = "caller_supplied_evidence"
+     else:
+         wiki = fetch_wikipedia(query_anchor)
+         time.sleep(0.4)
+@@ -644,36 +726,44 @@
+                                  "voted": v["score"], "contested": v["contested"]})
+         E_val = float(np.mean([c["voted"] for c in claim_scores]))
+         avail["E"] = "computed" if any_evidence else "degenerate"
++        avail_reason["E"] = "public_retrieval" if any_evidence else "public_retrieval_empty"
+ 
+     # ---- V (inherits E grounding status) ------------------------------------
+-    if not claims:
++    if E_val is None:
+         V_val = None
+         avail["V"] = "not_applicable"
++        avail_reason["V"] = avail_reason.get("E")
+     else:
+         V_val = compute_V(claim_scores=claim_scores,
+                           E_val=E_val if E_val is not None else 0.0)
+         avail["V"] = avail["E"]
++        avail_reason["V"] = avail_reason.get("E")
+ 
+     # ---- S (requires harness-supplied alternatives) -------------------------
+     if alts:
+         S_val = compute_S(text, alts)
+         avail["S"] = "computed"
++        avail_reason["S"] = "alternatives_supplied"
+     else:
+         S_val = None
+         avail["S"] = "not_applicable"
++        avail_reason["S"] = "no_alternatives_supplied"
+ 
+     # ---- L (rule + semantic task-goal coherence; defined for all step types)-
+     L_val = compute_L(output=text, prompt=query_anchor or "")
+     avail["L"] = "computed"
++    avail_reason["L"] = "always_defined"
+ 
+     # ---- C (anchored to V; not_applicable wherever V is) --------------------
+     if V_val is None:
+         C_val = None; hat_p = None
+         avail["C"] = "not_applicable"
++        avail_reason["C"] = avail_reason.get("V")
+     else:
+         hat_p = get_confidence(query_anchor or "", text)
+         C_val = compute_C(hat_p, V_val)
+         avail["C"] = avail["V"]  # C is only as grounded as the V it is anchored to
++        avail_reason["C"] = avail_reason.get("V")
+ 
+     signals = {"E": E_val, "V": V_val, "S": S_val, "L": L_val, "C": C_val}
+     T  = compute_T_available(signals, weights=weights, risk=risk)
+@@ -685,15 +775,15 @@
+ 
+     return {
+         "E": E_val, "V": V_val, "S": S_val, "L": L_val, "C": C_val,
+-        "T": T, "routing": rl, "availability": avail,
++        "T": T, "routing": rl, "availability": avail, "availability_reason": avail_reason,
+         "verdict": verdict, "hat_p": hat_p,
+         "step_type": step_type,
+         "n_claims": len(claims),
+         "claims": claim_scores,
+         "wiki_title": wiki.get("title"), "wiki_url": wiki.get("url"),
+         "ddg_url": ddg.get("url"),
+-        "e_wiki": round(float(np.mean([c["wiki"] for c in claim_scores])), 3) if claim_scores else None,
+-        "e_ddg":  round(float(np.mean([c["ddg"]  for c in claim_scores])), 3) if claim_scores else None,
++        "e_wiki": round(float(np.mean([c["wiki"] for c in claim_scores if c["wiki"] is not None])), 3) if any(c["wiki"] is not None for c in claim_scores) else None,
++        "e_ddg":  round(float(np.mean([c["ddg"]  for c in claim_scores if c["ddg"] is not None])), 3) if any(c["ddg"] is not None for c in claim_scores) else None,
+         "contested": sum(1 for c in claim_scores if c["contested"]),
+     }
+ 
+@@ -757,7 +847,8 @@
+ 
+ @app.get("/health")
+ async def health():
+-    return {"status": "ok", "model": LLM_MODEL}
++    return {"status": "ok", "model": LLM_MODEL, "scorer_version": SCORER_VERSION,
++            "reasoning_safe": REASONING_SAFE}
+ 
+ @app.post("/evaluate", response_model=EvaluateResponse)
+ async def api_evaluate(req: EvaluateRequest, _key: str = Depends(verify_api_key)):
+@@ -778,6 +869,8 @@
+     alts: Optional[list[str]] = Field(None, description="Re-rolled alternatives for S; omit to mark S not_applicable")
+     weights: list[float] = Field(default=[0.20, 0.20, 0.20, 0.20, 0.20])
+     risk: float = Field(default=0.20, ge=0.0, le=1.0)
++    regime: Optional[str] = Field(None, description="public | private | private_controlled")
++    evidence: Optional[list[str]] = Field(None, description="caller-supplied evidence sentences (private_controlled)")
+ 
+ 
+ class ScoreStepResponse(BaseModel):
+@@ -789,6 +882,11 @@
+     T: Optional[float]
+     routing: Optional[str]
+     availability: dict
++    availability_reason: Optional[dict] = None
++    diagnostics: Optional[dict] = None
++    scorer_version: Optional[str] = None
++    reasoning_safe: Optional[bool] = None
++    regime: Optional[str] = None
+     verdict: Optional[str]
+     hat_p: Optional[float]
+     step_type: Optional[str]
+@@ -801,6 +899,7 @@
+     try:
+         return score_components(req.text, query_anchor=req.query_anchor,
+                                 step_type=req.step_type, alts=req.alts,
+-                                weights=req.weights, risk=req.risk)
++                                weights=req.weights, risk=req.risk,
++                                regime=req.regime, evidence=req.evidence)
+     except Exception as e:
+         raise HTTPException(500, f"Scoring failed: {e}")
+\ No newline at end of file
